@@ -40621,8 +40621,8 @@ var VERSAO_LEIAUTE = "1.02";
 var VERSAO_APLICATIVO = "minha-nota-fiscal-1";
 var TIPO_CNPJ = "2";
 var servidores = {
-  producao: { sefin: "sefin.nfse.gov.br", adn: "adn.nfse.gov.br" },
-  testes: { sefin: "sefin.producaorestrita.nfse.gov.br", adn: "adn.producaorestrita.nfse.gov.br" }
+  producao: { sefin: "sefin.nfse.gov.br", caminhoSefin: "/v2", adn: "adn.nfse.gov.br" },
+  testes: { sefin: "sefin.producaorestrita.nfse.gov.br", caminhoSefin: "/SefinNacional", adn: "adn.producaorestrita.nfse.gov.br" }
 };
 var escapar = (texto) => texto.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 var el = (nome, conteudo) => `<${nome}>${typeof conteudo === "string" ? escapar(conteudo) : conteudo.join("")}</${nome}>`;
@@ -41227,14 +41227,20 @@ var mostrarEmitida = (est) => {
   console.log(`  XML:  ${join2("notas", est.id, "nfse.xml")}`);
   if (est.ambiente === "producao") console.log(`  Consulta p\xFAblica: ${publicLookupUrl(est.chave ?? "")}`);
 };
+var consultarDps = async (cert, ambiente, idDps2) => {
+  const { sefin, caminhoSefin } = servidores[ambiente];
+  const r = await chamar(cert, sefin, "GET", `${caminhoSefin}/dps/${idDps2}`);
+  if (r.status === 400 && JSON.stringify(r.json).includes("E2400")) return chamar(cert, sefin, "GET", `${caminhoSefin}/dps/${idDps2.replace(/^DPS/, "")}`);
+  return r;
+};
 var buscarEmitida = async (cert, est) => {
-  const { sefin } = servidores[est.ambiente];
+  const { sefin, caminhoSefin } = servidores[est.ambiente];
   try {
-    const r = await chamar(cert, sefin, "GET", `/SefinNacional/dps/${est.idDps}`);
+    const r = await consultarDps(cert, est.ambiente, est.idDps ?? "");
     if (r.status === 404) return "nao-achou";
     const chave = String(r.json.chaveAcesso ?? "");
     if (r.status !== 200 || !chave) return "sem-resposta";
-    const n = await chamar(cert, sefin, "GET", `/SefinNacional/nfse/${chave}`);
+    const n = await chamar(cert, sefin, "GET", `${caminhoSefin}/nfse/${chave}`);
     const xml = n.json.nfseXml;
     if (!xml) return { chave };
     const mesmoValor = valorXml(xml, "vServ") === (centavos(est.pedido.valor) / 100).toFixed(2);
@@ -41454,7 +41460,7 @@ ${problemas.map((p) => `  - ${p}`).join("\n")}`);
   if (conferencia.erros.length) sair(`O pedido tem problemas:
 ${conferencia.erros.map((e) => `  - ${e}`).join("\n")}`);
   const cert = abrirCertificadoDaEmpresa(emp);
-  const { sefin } = servidores[est.ambiente];
+  const { sefin, caminhoSefin } = servidores[est.ambiente];
   if (est.situacao === "enviando" || est.situacao === "incerta") {
     const achou = await buscarEmitida(cert, est);
     if (achou === "sem-resposta") sair("O governo ainda n\xE3o respondeu sobre o envio anterior. Tente de novo em alguns minutos (n\xE3o emita pelo portal enquanto isso).");
@@ -41470,7 +41476,7 @@ ${falha}`);
     est = salvar(est, { situacao: "enviando", numeroDps: numero, idDps: idDps2 });
     let r;
     try {
-      r = await chamar(cert, sefin, "POST", "/SefinNacional/nfse", { dpsXmlGZipB64: gzipSync(assinado).toString("base64") });
+      r = await chamar(cert, sefin, "POST", `${caminhoSefin}/nfse`, { dpsXmlGZipB64: gzipSync(assinado).toString("base64") });
     } catch (erro) {
       salvar(est, { situacao: "incerta" });
       sair(`O governo n\xE3o respondeu (${erro.message}). Rode o mesmo comando daqui a pouco: antes de reenviar, ele confere se a nota saiu.`);
@@ -41527,7 +41533,8 @@ var cmdCancelar = async () => {
   const cert = abrirCertificadoDaEmpresa(emp);
   const xml = montarCancelamento({ ambiente: est.ambiente, emitente: emitenteDe(emp), chave: est.chave, em: new Date(Date.now() - 6e4), codigoMotivo: codigo, motivo });
   const assinado = assinarXml(xml, cert.chavePem, cert.certB64);
-  const r = await chamar(cert, servidores[est.ambiente].sefin, "POST", `/SefinNacional/nfse/${est.chave}/eventos`, {
+  const { sefin, caminhoSefin } = servidores[est.ambiente];
+  const r = await chamar(cert, sefin, "POST", `${caminhoSefin}/nfse/${est.chave}/eventos`, {
     pedidoRegistroEventoXmlGZipB64: gzipSync(assinado).toString("base64")
   });
   gravarJson(join2(pastaNota(est.id), "resposta-cancelamento.json"), { status: r.status, ...r.json });
