@@ -80,10 +80,12 @@ const VERSAO_LEIAUTE = '1.02'
 export const VERSAO_APLICATIVO = 'minha-nota-fiscal-1'
 const TIPO_CNPJ = '2'
 
+// Em produção, o leiaute 1.02 tem endereço próprio (/v2): o /SefinNacional continua no ar, mas no leiaute 1.01.
+// A produção restrita só tem um endereço. https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/documentacao-atual
 export const servidores = {
-  producao: { sefin: 'sefin.nfse.gov.br', adn: 'adn.nfse.gov.br' },
-  testes: { sefin: 'sefin.producaorestrita.nfse.gov.br', adn: 'adn.producaorestrita.nfse.gov.br' },
-} as const satisfies Record<Ambiente, { sefin: string; adn: string }>
+  producao: { sefin: 'sefin.nfse.gov.br', caminhoSefin: '/v2', adn: 'adn.nfse.gov.br' },
+  testes: { sefin: 'sefin.producaorestrita.nfse.gov.br', caminhoSefin: '/SefinNacional', adn: 'adn.producaorestrita.nfse.gov.br' },
+} as const satisfies Record<Ambiente, { sefin: string; caminhoSefin: string; adn: string }>
 
 const escapar = (texto: string): string => texto.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
 

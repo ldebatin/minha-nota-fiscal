@@ -406,15 +406,23 @@ const mostrarEmitida = (est: Estado): void => {
   if (est.ambiente === 'producao') console.log(`  Consulta pública: ${publicLookupUrl(est.chave ?? '')}`)
 }
 
+/** A DPS no governo. O /v2 recusa o id com o prefixo "DPS" (E2400, "deve conter 42 números"): aí pergunta só com os números. */
+const consultarDps = async (cert: Certificado, ambiente: Ambiente, idDps: string): Promise<Resposta> => {
+  const { sefin, caminhoSefin } = servidores[ambiente]
+  const r = await chamar(cert, sefin, 'GET', `${caminhoSefin}/dps/${idDps}`)
+  if (r.status === 400 && JSON.stringify(r.json).includes('E2400')) return chamar(cert, sefin, 'GET', `${caminhoSefin}/dps/${idDps.replace(/^DPS/, '')}`)
+  return r
+}
+
 /** Procura no governo a NFS-e já gerada para o idDps desta nota (resposta perdida ou número usado em outro lugar). */
 const buscarEmitida = async (cert: Certificado, est: Estado): Promise<{ chave: string; xml?: string } | 'nao-achou' | 'de-outra-nota' | 'sem-resposta'> => {
-  const { sefin } = servidores[est.ambiente]
+  const { sefin, caminhoSefin } = servidores[est.ambiente]
   try {
-    const r = await chamar(cert, sefin, 'GET', `/SefinNacional/dps/${est.idDps}`)
+    const r = await consultarDps(cert, est.ambiente, est.idDps ?? '')
     if (r.status === 404) return 'nao-achou'
     const chave = String(r.json.chaveAcesso ?? '')
     if (r.status !== 200 || !chave) return 'sem-resposta'
-    const n = await chamar(cert, sefin, 'GET', `/SefinNacional/nfse/${chave}`)
+    const n = await chamar(cert, sefin, 'GET', `${caminhoSefin}/nfse/${chave}`)
     const xml = n.json.nfseXml as string | undefined
     if (!xml) return { chave }
     const mesmoValor = valorXml(xml, 'vServ') === (centavos(est.pedido.valor) / 100).toFixed(2)
@@ -642,7 +650,7 @@ const cmdEmitir = async () => {
   const conferencia = conferirPedido(emp, est.pedido)
   if (conferencia.erros.length) sair(`O pedido tem problemas:\n${conferencia.erros.map((e) => `  - ${e}`).join('\n')}`)
   const cert = abrirCertificadoDaEmpresa(emp)
-  const { sefin } = servidores[est.ambiente]
+  const { sefin, caminhoSefin } = servidores[est.ambiente]
 
   if (est.situacao === 'enviando' || est.situacao === 'incerta') {
     // Já houve um envio sem resposta: antes de mandar de novo, pergunta ao governo se a nota saiu.
@@ -660,7 +668,7 @@ const cmdEmitir = async () => {
     est = salvar(est, { situacao: 'enviando', numeroDps: numero, idDps })
     let r: Resposta
     try {
-      r = await chamar(cert, sefin, 'POST', '/SefinNacional/nfse', { dpsXmlGZipB64: gzipSync(assinado).toString('base64') })
+      r = await chamar(cert, sefin, 'POST', `${caminhoSefin}/nfse`, { dpsXmlGZipB64: gzipSync(assinado).toString('base64') })
     } catch (erro) {
       salvar(est, { situacao: 'incerta' })
       sair(`O governo não respondeu (${(erro as Error).message}). Rode o mesmo comando daqui a pouco: antes de reenviar, ele confere se a nota saiu.`)
@@ -720,7 +728,8 @@ const cmdCancelar = async () => {
   const cert = abrirCertificadoDaEmpresa(emp)
   const xml = montarCancelamento({ ambiente: est.ambiente, emitente: emitenteDe(emp), chave: est.chave as string, em: new Date(Date.now() - 60_000), codigoMotivo: codigo, motivo: motivo as string })
   const assinado = assinarXml(xml, cert.chavePem, cert.certB64)
-  const r = await chamar(cert, servidores[est.ambiente].sefin, 'POST', `/SefinNacional/nfse/${est.chave}/eventos`, {
+  const { sefin, caminhoSefin } = servidores[est.ambiente]
+  const r = await chamar(cert, sefin, 'POST', `${caminhoSefin}/nfse/${est.chave}/eventos`, {
     pedidoRegistroEventoXmlGZipB64: gzipSync(assinado).toString('base64'),
   })
   gravarJson(join(pastaNota(est.id), 'resposta-cancelamento.json'), { status: r.status, ...r.json })
